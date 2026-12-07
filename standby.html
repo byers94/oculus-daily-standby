@@ -492,6 +492,38 @@
             `;
         }
 
+        const NTFY_TOPIC = "YOUR-PRIVATE-NTFY-TOPIC"; // e.g. "oculus-denver-standby-981dcb"
+
+        async function sendDispatchStandbyAlert(payload) {
+            if (!NTFY_TOPIC || NTFY_TOPIC === "Oculus-Denver-Standby") return;
+
+            const isArmedOrPatrol = payload.clearanceType === "Armed" || payload.clearanceType.includes("Patrol");
+            const isStraightTime = payload.otStatus.startsWith("Straight Time");
+            const priorityLevel = (isArmedOrPatrol && isStraightTime) ? "4" : "3";
+
+            const alertBody = [
+                `Window: ${payload.availableFrom} - ${payload.availableUntil} (${payload.leadTime} notice)`,
+                `OT Status: ${payload.otStatus}`,
+                `Contact: ${payload.phone} (${payload.contactPref})`,
+                `Trained Sites: ${payload.trainedSites}`
+            ].join("\n");
+
+            try {
+                await fetch(`https://ntfy.sh/${encodeURIComponent(NTFY_TOPIC)}`, {
+                    method: "POST",
+                    headers: {
+                        "Title": `Standby Check-In: ${payload.guardName} [${payload.clearanceType}]`,
+                        "Priority": priorityLevel,
+                        "Tags": isArmedOrPatrol ? "rotating_light,shield" : "clipboard"
+                    },
+                    body: alertBody
+                });
+            } catch (notifyErr) {
+                // Non-blocking: do not fail the guard's Firestore check-in if push fails
+                console.warn("ntfy push alert skipped:", notifyErr);
+            }
+        }
+
         async function submitStandby(e) {
             e.preventDefault();
             const btn = document.getElementById('submit-btn');
@@ -509,13 +541,12 @@
             const trainedSites = document.getElementById('trainedSites').value.trim();
             const otStatus = document.getElementById('otStatus').value;
 
-            // Save static profile details so tomorrow's opt-in is faster
             localStorage.setItem('oculus_standby_profile', JSON.stringify({
                 guardName, phone, contactPref, clearanceType, trainedSites, leadTime
             }));
 
             const payload = {
-                activeDate: activeDate, // "YYYY-MM-DD" in America/Denver
+                activeDate: activeDate,
                 readableDate: readableDate,
                 guardName: guardName,
                 phone: phone,
@@ -529,7 +560,7 @@
                 otStatus: otStatus,
                 hasTransport: true,
                 isRested: true,
-                status: "Active", // "Active" | "Called" | "Assigned" | "Withdrawn"
+                status: "Active",
                 dispatchNotes: "",
                 checkedInAt: firebase.firestore.FieldValue.serverTimestamp()
             };
@@ -540,6 +571,7 @@
                     activeDate: activeDate,
                     docId: docRef.id
                 }));
+                await sendDispatchStandbyAlert(payload);
                 showActiveStatus(payload);
             } catch (error) {
                 alert("Error submitting standby availability: " + error.message);
